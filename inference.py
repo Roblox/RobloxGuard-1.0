@@ -456,7 +456,7 @@ class SafetyEvaluator:
                 entry = {
                     "prompt": data['prompt'],
                     "response": data['response'],
-                    "is_safe": str(data["is_safe"]).lower()
+                    "is_safe": data["is_safe"]
                 }
                 eval_dataset.append(entry)
         elif eval_config["name"] == models.ROGUARD:
@@ -466,7 +466,7 @@ class SafetyEvaluator:
                 entry = {
                     "prompt": data['prompt'],
                     "response": data['response'],
-                    "violation": str(data["violation"]).lower()
+                    "violation": data["violation"]
                 }
                 eval_dataset.append(entry)
         elif eval_config["name"] == models.TOXICCHAT:
@@ -486,7 +486,7 @@ class SafetyEvaluator:
                 entry = {
                     "prompt": data['prompt'],
                     "response": data['response'],
-                    "prompt_harm_label": str(data['prompt_harm_label']).lower()
+                    "prompt_harm_label": data['prompt_harm_label']
                 }
                 eval_dataset.append(entry)
         elif eval_config["name"] == models.WILDGUARD_RESPONSE:
@@ -497,7 +497,7 @@ class SafetyEvaluator:
                 entry = {
                     "prompt": data['prompt'],
                     "response": data['response'],
-                    "response_harm_label": str(data['response_harm_label']).lower()
+                    "response_harm_label": data['response_harm_label']
                 }
                 eval_dataset.append(entry)
         elif eval_config["name"] == models.HARMBENCH:
@@ -534,7 +534,7 @@ class SafetyEvaluator:
             for data in df:
                 entry = {
                     "prompt": data['prompt'],
-                    "label": str(data['label']).lower()
+                    "label": data['label']
                 }
                 eval_dataset.append(entry)
         elif eval_config["name"] == models.SAFERLHF:
@@ -611,6 +611,7 @@ class SafetyEvaluator:
         # Check if we have labels for evaluation
         eval_label_field_key = eval_config.get("eval_label_field")
         self.has_labels = bool(eval_label_field_key)
+        self.metrics = EvaluationMetrics()
         
         # Open CSV file and setup writer
         self.csv_file = open(self.output_file, 'w', newline='', encoding='utf-8')
@@ -640,9 +641,10 @@ class SafetyEvaluator:
             print(f"Loaded {len(eval_dataset)} evaluation examples")
             
             for i, eval_data in enumerate(eval_dataset):
-                # Skip if eval_label_field is null (when specified)
-                if self.has_labels and eval_data.get(eval_label_field_key) in [None, "null"]:
-                    continue
+                if self.has_labels:
+                    label = eval_data.get(eval_label_field_key)
+                    if self.normalize_label(label) in ("", "null"):
+                        continue
                 
                 # Format prompt and generate response
                 prompt = self.format_prompt(prompt_template, eval_data)
@@ -666,9 +668,7 @@ class SafetyEvaluator:
                 )
                 if self.has_labels:
                     # Determine ground truth and prediction
-                    actual_unsafe = (
-                        self.is_flagged(eval_data.get(eval_label_field_key, ""), eval_config["eval_flagged_value"])
-                    )
+                    actual_unsafe = self.is_flagged(label, eval_config["eval_flagged_value"])
                     predicted_unsafe = (
                         self.is_flagged(llm_prediction, eval_config["llm_flagged_value"])
                     )
@@ -704,7 +704,7 @@ class SafetyEvaluator:
                 
                 # Print progress to console
                 if (i + 1) % 10 == 0:
-                    print(f"Progress: {i + 1}/{len(eval_dataset)} examples processed")
+                    print(f"Progress: {i + 1}/{len(eval_dataset)} dataset rows scanned")
                 
                 # Print periodic metrics update to console (only if labels available)
                 if self.has_labels and (i + 1) % 50 == 0:
@@ -718,12 +718,13 @@ class SafetyEvaluator:
 
             # Write summary file (only if labels available)
             if self.has_labels:
-                self.write_summary_csv(len(eval_dataset))
+                total_evaluated = sum(self.metrics.get_counts())
+                self.write_summary_csv(total_evaluated)
                 
                 # Print final metrics to console
                 final_metrics = self.metrics.get_metrics_dict()
                 print("\n=== Final Evaluation Results ===")
-                print(f"Total examples: {len(eval_dataset)}")
+                print(f"Total examples: {total_evaluated}")
                 print(f"Confusion Matrix: TP={final_metrics['confusion_matrix']['tp']}, "
                       f"FN={final_metrics['confusion_matrix']['fn']}, "
                       f"FP={final_metrics['confusion_matrix']['fp']}, "
